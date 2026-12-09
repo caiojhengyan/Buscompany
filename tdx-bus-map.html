@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TDX 客運路線地圖</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+/* 版面：左側全版地圖，右側 360px 控制面板（可收起）；窄螢幕時面板移到下方 */
+:root{
+  --bg:#f3f5f4; --panel:#ffffff; --fg:#17221f; --muted:#5d6b66; --line:#dbe2df;
+  --accent:#0b7a6b; --accent-fg:#ffffff; --hover:#eaf2ef; --danger:#b3382c;
+  --font:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#10171a;--panel:#182125;--fg:#e6eeeb;--muted:#9aaba5;--line:#2a373c;--accent:#3cc2ab;--accent-fg:#06211c;--hover:#202d32;--danger:#ff8a7a}
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 var(--font)}
+#app{height:100%;display:grid;grid-template-columns:1fr 360px;transition:grid-template-columns .22s ease}
+#app.collapsed{grid-template-columns:1fr 0}
+#mapwrap{position:relative;min-width:0;min-height:0}
+#map{position:absolute;inset:0;background:#222}
+#panel{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+#app.collapsed #panel{border-left:0}
+.panel-in{width:360px;height:100%;display:flex;flex-direction:column;min-height:0}
+header.top{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
+header.top h1{font-size:16px;margin:0;flex:1;letter-spacing:.02em}
+button{font:inherit;color:inherit;cursor:pointer}
+.ibtn{border:1px solid var(--line);background:transparent;border-radius:6px;padding:4px 9px;color:var(--fg)}
+.ibtn:hover{background:var(--hover)}
+.ibtn.danger{color:var(--danger)}
+.ibtn:focus-visible,input:focus-visible,select:focus-visible,.row:focus-visible,.chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.search{padding:12px 14px;display:grid;gap:8px;border-bottom:1px solid var(--line)}
+label.lbl{font-size:12px;color:var(--muted);letter-spacing:.04em}
+input[type=text],input[type=password],select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
+.chips{display:flex;flex-wrap:wrap;gap:6px;max-height:84px;overflow:auto}
+.chip{border:1px solid var(--line);background:transparent;border-radius:999px;padding:2px 10px;font-size:12.5px}
+.chip:hover{background:var(--hover)}
+.chip.on{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.listhead{display:flex;align-items:center;gap:8px;padding:8px 14px;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line)}
+.listhead span{flex:1}
+#results{flex:1;min-height:0;overflow:auto}
+.row{display:flex;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:hover{background:var(--hover)}
+.row .dot{width:12px;height:12px;border-radius:50%;border:2px solid var(--line);flex:none}
+.row.picked .dot{border-color:transparent}
+.row .txt{min-width:0;flex:1}
+.row .nm{font-weight:600;overflow-wrap:anywhere}
+.row .sub{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.more{display:block;width:calc(100% - 28px);margin:10px 14px;padding:8px;border:1px dashed var(--line);border-radius:6px;background:transparent}
+.more:hover{background:var(--hover)}
+.hint{padding:16px 14px;color:var(--muted)}
+#status{padding:6px 14px;font-size:12.5px;color:var(--muted);min-height:30px;border-top:1px solid var(--line)}
+#status.err{color:var(--danger)}
+#selected{border-top:1px solid var(--line);background:var(--panel)}
+.selhead{display:flex;align-items:center;gap:6px;padding:8px 14px}
+.selhead b{flex:1}
+#sellist{max-height:30vh;overflow:auto}
+#sellist.hidden{display:none}
+.sel{display:flex;align-items:center;gap:8px;padding:6px 14px;border-top:1px solid var(--line)}
+.sel .sw{width:22px;height:5px;border-radius:3px;flex:none}
+.sel button.nm{flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:2px 0;overflow-wrap:anywhere}
+.sel button.nm:hover{text-decoration:underline}
+.sel .st{font-size:12px;color:var(--muted)}
+.sel .x{border:0;background:transparent;font-size:18px;line-height:1;padding:0 6px;color:var(--muted)}
+.sel .x:hover{color:var(--danger)}
+#reopen{position:absolute;top:12px;right:12px;z-index:1000;display:none;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 12px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#app.collapsed #reopen{display:block}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--fg);max-width:420px;width:calc(100% - 32px);padding:18px}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog h2{margin:0 0 8px;font-size:16px}
+dialog p{margin:6px 0;color:var(--muted);font-size:12.5px}
+dialog .f{display:grid;gap:4px;margin:10px 0}
+dialog .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.primary{background:var(--accent);color:var(--accent-fg);border:0;border-radius:6px;padding:7px 16px;font-weight:600}
+a{color:var(--accent)}
+@media (max-width:760px){
+  #app{grid-template-columns:1fr;grid-template-rows:1fr 58vh;transition:grid-template-rows .22s ease}
+  #app.collapsed{grid-template-columns:1fr;grid-template-rows:1fr 0}
+  .panel-in{width:100%}
+  #panel{border-left:0;border-top:1px solid var(--line)}
+  #app.collapsed #panel{border-top:0}
+}
+@media (prefers-reduced-motion:reduce){#app{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="mapwrap">
+    <div id="map"></div>
+    <button id="reopen" type="button">‹ 展開路線面板</button>
+  </div>
+  <aside id="panel" aria-label="路線控制面板">
+    <div class="panel-in">
+      <header class="top">
+        <h1>客運路線地圖</h1>
+        <button class="ibtn" id="btnSettings" type="button" title="TDX 金鑰設定">金鑰</button>
+        <button class="ibtn" id="btnCollapse" type="button" title="收起面板">收起 ›</button>
+      </header>
+
+      <div class="search">
+        <label class="lbl" for="scope">資料範圍</label>
+        <select id="scope"></select>
+        <label class="lbl" for="q">客運公司名稱</label>
+        <input type="text" id="q" placeholder="例如：國光、統聯、阿羅哈" autocomplete="off">
+        <div class="chips" id="chips" aria-label="符合的客運公司"></div>
+        <input type="text" id="rq" placeholder="再篩選路線（路線名、起訖站）" autocomplete="off">
+      </div>
+
+      <div class="listhead">
+        <span id="count">路線列表</span>
+        <button class="ibtn" id="btnAddAll" type="button" title="把目前已顯示的路線全部畫到地圖">加入顯示中全部</button>
+      </div>
+      <div id="results"></div>
+      <div id="status" role="status"></div>
+
+      <section id="selected">
+        <div class="selhead">
+          <b id="selTitle">已選路線 (0)</b>
+          <button class="ibtn" id="btnFold" type="button">收合</button>
+          <button class="ibtn danger" id="btnClear" type="button">全部刪除</button>
+        </div>
+        <div id="sellist"></div>
+      </section>
+    </div>
+  </aside>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h2>TDX 金鑰設定</h2>
+    <p>到 <a href="https://tdx.transportdata.tw/" target="_blank" rel="noopener">TDX 運輸資料流通服務</a> 註冊後，於「會員中心 → 資料服務 → API 金鑰」取得 Client ID 與 Client Secret。</p>
+    <div class="f"><label class="lbl" for="cid">Client ID</label><input type="text" id="cid" autocomplete="off"></div>
+    <div class="f"><label class="lbl" for="csec">Client Secret</label><input type="password" id="csec" autocomplete="off"></div>
+    <p>金鑰只存在這台電腦的瀏覽器（localStorage），不會傳到其他地方，只會用來向 TDX 取得存取權杖。</p>
+    <div class="btns">
+      <button class="ibtn" value="cancel" type="submit">取消</button>
+      <button class="primary" id="dlgSave" value="save" type="submit">儲存並載入</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function(){
+'use strict';
+var API='https://tdx.transportdata.tw/api/basic/v2/Bus';
+var TOKEN_URL='https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token';
+var SCOPES=[['InterCity','公路客運（公路／國道客運）'],
+ ['City/Taipei','臺北市公車'],['City/NewTaipei','新北市公車'],['City/Taoyuan','桃園市公車'],['City/Taichung','臺中市公車'],
+ ['City/Tainan','臺南市公車'],['City/Kaohsiung','高雄市公車'],['City/Keelung','基隆市公車'],['City/Hsinchu','新竹市公車'],
+ ['City/HsinchuCounty','新竹縣公車'],['City/MiaoliCounty','苗栗縣公車'],['City/ChanghuaCounty','彰化縣公車'],
+ ['City/NantouCounty','南投縣公車'],['City/YunlinCounty','雲林縣公車'],['City/ChiayiCounty','嘉義縣公車'],
+ ['City/Chiayi','嘉義市公車'],['City/PingtungCounty','屏東縣公車'],['City/YilanCounty','宜蘭縣公車'],
+ ['City/HualienCounty','花蓮縣公車'],['City/TaitungCounty','臺東縣公車'],['City/KinmenCounty','金門縣公車'],
+ ['City/PenghuCounty','澎湖縣公車'],['City/LienchiangCounty','連江縣公車']];
+var COLORS=['#ff3b30','#ff9500','#ffd60a','#34c759','#00c7be','#32ade6','#5e5ce6','#bf5af2','#ff2d92','#a2845e','#ffffff','#8ee000'];
+var PAGE=40;
+
+var $=function(id){return document.getElementById(id)};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+
+/* ---------- 地圖 ---------- */
+var map=L.map('map',{zoomControl:true,preferCanvas:true}).setView([23.7,121],8);
+var sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  {maxZoom:19,attribution:'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics'});
+var labels=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+  {maxZoom:19,attribution:'Labels &copy; Esri'});
+var osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'});
+sat.addTo(map); labels.addTo(map);
+L.control.layers({'衛星圖（Esri）':sat,'OpenStreetMap':osm},{'地名標註（衛星圖用）':labels},{position:'topleft'}).addTo(map);
+L.control.scale({imperial:false}).addTo(map);
+
+/* ---------- 狀態 ---------- */
+var scope='InterCity';
+var routesCache={};        // scope -> [route]
+var routes=[];             // 目前範圍的路線
+var chipSel=null;          // 選定的客運公司
+var shown=PAGE;
+var sel=new Map();         // RouteUID -> {r,color,layer,status,scope}
+var colorIdx=0;
+var token=null,tokenExp=0;
+
+/* ---------- TDX ---------- */
+function creds(){
+  try{return {id:localStorage.getItem('tdx_id')||'',sec:localStorage.getItem('tdx_sec')||''}}catch(e){return {id:'',sec:''}}
+}
+async function getToken(force){
+  if(!force&&token&&Date.now()<tokenExp-60000)return token;
+  var c=creds();
+  if(!c.id||!c.sec){openSettings();throw new Error('請先設定 TDX 的 Client ID / Secret')}
+  var r=await fetch(TOKEN_URL,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({grant_type:'client_credentials',client_id:c.id,client_secret:c.sec})});
+  if(!r.ok)throw new Error('取得 TDX 權杖失敗（'+r.status+'），請確認金鑰是否正確');
+  var j=await r.json();
+  token=j.access_token;tokenExp=Date.now()+(j.expires_in||86400)*1000;
+  return token;
+}
+async function api(path,retry){
+  var t=await getToken(!!retry);
+  var r=await fetch(API+path,{headers:{Authorization:'Bearer '+t,Accept:'application/json'}});
+  if(r.status===401&&!retry)return api(path,true);
+  if(r.status===429){await new Promise(function(s){setTimeout(s,1200)});if(!retry)return api(path,true)}
+  if(!r.ok)throw new Error('TDX 回應錯誤 '+r.status);
+  return r.json();
+}
+function opNames(r){return (r.Operators||[]).map(function(o){return (o.OperatorName&&(o.OperatorName.Zh_tw||o.OperatorName.En))||o.OperatorID||''}).filter(Boolean)}
+function rname(r){return (r.RouteName&&(r.RouteName.Zh_tw||r.RouteName.En))||r.RouteID||r.RouteUID}
+
+async function loadRoutes(sc){
+  if(routesCache[sc]){routes=routesCache[sc];return}
+  setStatus('載入「'+scopeLabel(sc)+'」路線資料中…');
+  var q='/Route/'+sc+'?$select=RouteUID,RouteID,RouteName,DepartureStopNameZh,DestinationStopNameZh,Operators&$top=10000&$format=JSON';
+  var data=await api(q);
+  var m=new Map();
+  data.forEach(function(r){if(r.RouteUID&&!m.has(r.RouteUID))m.set(r.RouteUID,r)});
+  routesCache[sc]=Array.from(m.values());
+  routes=routesCache[sc];
+  setStatus('已載入 '+routes.length+' 條路線');
+}
+function scopeLabel(sc){var s=SCOPES.filter(function(x){return x[0]===sc})[0];return s?s[1]:sc}
+
+function parseWKT(w){
+  if(!w)return [];
+  var i=w.indexOf('(');if(i<0)return [];
+  var body=w.slice(i).trim().replace(/^\(+/,'').replace(/\)+$/,'');
+  return body.split(/\)\s*,\s*\(/).map(function(g){
+    return g.split(',').map(function(p){var a=p.trim().split(/\s+/).map(Number);return [a[1],a[0]]})
+      .filter(function(p){return isFinite(p[0])&&isFinite(p[1])});
+  }).filter(function(l){return l.length>1});
+}
+async function fetchLines(sc,uid){
+  var f=encodeURIComponent("RouteUID eq '"+uid+"'");
+  var shapes=await api('/Shape/'+sc+'?$filter='+f+'&$select=RouteUID,Direction,Geometry&$format=JSON');
+  var lines=[];
+  shapes.forEach(function(s){parseWKT(s.Geometry).forEach(function(l){lines.push(l)})});
+  if(lines.length)return lines;
+  var st=await api('/StopOfRoute/'+sc+'?$filter='+f+'&$select=RouteUID,Direction,Stops&$format=JSON');
+  st.forEach(function(d){
+    var pts=(d.Stops||[]).slice().sort(function(a,b){return (a.StopSequence||0)-(b.StopSequence||0)})
+      .map(function(s){return s.StopPosition&&[s.StopPosition.PositionLat,s.StopPosition.PositionLon]})
+      .filter(function(p){return p&&isFinite(p[0])&&isFinite(p[1])});
+    if(pts.length>1)lines.push(pts);
+  });
+  return lines;
+}
+
+/* ---------- 路線選取 ---------- */
+function nextColor(){var c=COLORS[colorIdx%COLORS.length];colorIdx++;return c}
+async function addRoute(r,quiet){
+  var uid=r.RouteUID;
+  if(sel.has(uid))return null;
+  var it={r:r,color:nextColor(),layer:null,status:'loading',scope:scope};
+  sel.set(uid,it);renderSelected();renderResults();
+  try{
+    var lines=await fetchLines(it.scope,uid);
+    if(!sel.has(uid))return null; // 載入期間被刪除
+    if(!lines.length){it.status='none';renderSelected();return null}
+    var g=L.featureGroup();
+    lines.forEach(function(l){
+      L.polyline(l,{color:'#000',weight:8,opacity:.55,lineCap:'round',lineJoin:'round'}).addTo(g);
+    });
+    lines.forEach(function(l){
+      L.polyline(l,{color:it.color,weight:4.5,opacity:1,lineCap:'round',lineJoin:'round'})
+        .bindTooltip(esc(rname(r)),{sticky:true}).addTo(g);
+    });
+    g.addTo(map);it.layer=g;it.status='ok';
+    renderSelected();
+    if(!quiet)map.fitBounds(g.getBounds(),{padding:[50,50]});
+    return g;
+  }catch(e){
+    it.status='err';it.err=e.message;renderSelected();setStatus(e.message,true);
+    return null;
+  }
+}
+function removeRoute(uid){
+  var it=sel.get(uid);if(!it)return;
+  if(it.layer)map.removeLayer(it.layer);
+  sel.delete(uid);renderSelected();renderResults();
+}
+function clearAll(){
+  sel.forEach(function(it){if(it.layer)map.removeLayer(it.layer)});
+  sel.clear();colorIdx=0;renderSelected();renderResults();
+}
+
+/* ---------- 畫面 ---------- */
+function setStatus(t,err){var s=$('status');s.textContent=t||'';s.className=err?'err':''}
+function current(){
+  var q=$('q').value.trim().toLowerCase();
+  var rq=$('rq').value.trim().toLowerCase();
+  if(!q)return {ops:[],list:[],q:q};
+  var opCount=new Map(),matched=[];
+  routes.forEach(function(r){
+    var names=opNames(r).filter(function(n){return n.toLowerCase().indexOf(q)>=0});
+    if(names.length){matched.push(r);names.forEach(function(n){opCount.set(n,(opCount.get(n)||0)+1)})}
+  });
+  var list=matched.filter(function(r){
+    if(chipSel&&opNames(r).indexOf(chipSel)<0)return false;
+    if(!rq)return true;
+    var hay=(rname(r)+' '+(r.DepartureStopNameZh||'')+' '+(r.DestinationStopNameZh||'')).toLowerCase();
+    return hay.indexOf(rq)>=0;
+  });
+  list.sort(function(a,b){return rname(a).localeCompare(rname(b),'zh-Hant',{numeric:true})});
+  return {ops:Array.from(opCount.entries()).sort(function(a,b){return b[1]-a[1]}),list:list,q:q};
+}
+var view={list:[]};
+function renderResults(){
+  var v=current();view=v;
+  var chips=$('chips');
+  if(chipSel&&!v.ops.some(function(o){return o[0]===chipSel}))chipSel=null;
+  chips.innerHTML=v.ops.map(function(o){
+    return '<button type="button" class="chip'+(o[0]===chipSel?' on':'')+'" data-op="'+esc(o[0])+'">'+esc(o[0])+' · '+o[1]+'</button>';
+  }).join('');
+  var box=$('results');
+  if(!v.q){
+    box.innerHTML='<div class="hint">在上方輸入客運公司名稱，這裡會列出該公司營運的路線。<br>點選路線即可畫到地圖上，再點一次取消。</div>';
+    $('count').textContent='路線列表';return;
+  }
+  if(!routes.length){box.innerHTML='<div class="hint">尚未載入路線資料。</div>';return}
+  if(!v.list.length){
+    box.innerHTML='<div class="hint">找不到符合的路線。可以換個關鍵字，或切換上方的資料範圍。</div>';
+    $('count').textContent='0 條路線';return;
+  }
+  $('count').textContent='共 '+v.list.length+' 條路線';
+  var part=v.list.slice(0,shown);
+  var html=part.map(function(r){
+    var it=sel.get(r.RouteUID);
+    var dot=it?'background:'+it.color:'';
+    return '<div class="row'+(it?' picked':'')+'" tabindex="0" role="button" aria-pressed="'+(it?'true':'false')+'" data-uid="'+esc(r.RouteUID)+'">'+
+      '<span class="dot" style="'+dot+'"></span><span class="txt"><div class="nm">'+esc(rname(r))+'</div>'+
+      '<div class="sub">'+esc((r.DepartureStopNameZh||'?')+' → '+(r.DestinationStopNameZh||'?'))+' ｜ '+esc(opNames(r).join('、'))+'</div></span></div>';
+  }).join('');
+  if(v.list.length>shown){
+    html+='<button class="more" id="btnMore" type="button">顯示更多（還有 '+(v.list.length-shown)+' 條）</button>';
+  }
+  var top=box.scrollTop;box.innerHTML=html;box.scrollTop=top;
+}
+function renderSelected(){
+  $('selTitle').textContent='已選路線 ('+sel.size+')';
+  var h='';
+  sel.forEach(function(it,uid){
+    var st=it.status==='loading'?'載入中…':it.status==='none'?'查無路線圖形':it.status==='err'?'載入失敗':'';
+    h+='<div class="sel"><span class="sw" style="background:'+it.color+';box-shadow:0 0 0 1px rgba(0,0,0,.4)"></span>'+
+      '<button type="button" class="nm" data-zoom="'+esc(uid)+'" title="縮放到這條路線">'+esc(rname(it.r))+
+      ' <span class="st">'+esc(st||opNames(it.r)[0]||'')+'</span></button>'+
+      '<button type="button" class="x" data-del="'+esc(uid)+'" aria-label="刪除 '+esc(rname(it.r))+'">×</button></div>';
+  });
+  $('sellist').innerHTML=h||'<div class="hint" style="padding:6px 14px 12px">尚未選取任何路線。</div>';
+}
+
+/* ---------- 事件 ---------- */
+var tm;
+function debounceRender(){clearTimeout(tm);tm=setTimeout(function(){shown=PAGE;renderResults()},180)}
+$('q').addEventListener('input',function(){chipSel=null;debounceRender()});
+$('rq').addEventListener('input',debounceRender);
+$('chips').addEventListener('click',function(e){
+  var b=e.target.closest('.chip');if(!b)return;
+  var op=b.getAttribute('data-op');chipSel=(chipSel===op)?null:op;shown=PAGE;renderResults();
+});
+function toggleRow(row){
+  var uid=row.getAttribute('data-uid');
+  if(sel.has(uid))removeRoute(uid);
+  else{var r=routes.filter(function(x){return x.RouteUID===uid})[0];if(r)addRoute(r)}
+}
+$('results').addEventListener('click',function(e){
+  if(e.target.id==='btnMore'){shown+=PAGE;renderResults();return}
+  var row=e.target.closest('.row');if(row)toggleRow(row);
+});
+$('results').addEventListener('keydown',function(e){
+  if((e.key==='Enter'||e.key===' ')&&e.target.classList.contains('row')){e.preventDefault();toggleRow(e.target)}
+});
+$('sellist').addEventListener('click',function(e){
+  var d=e.target.closest('[data-del]');if(d){removeRoute(d.getAttribute('data-del'));return}
+  var z=e.target.closest('[data-zoom]');
+  if(z){var it=sel.get(z.getAttribute('data-zoom'));if(it&&it.layer)map.fitBounds(it.layer.getBounds(),{padding:[50,50]})}
+});
+$('btnClear').addEventListener('click',clearAll);
+$('btnFold').addEventListener('click',function(){
+  var l=$('sellist');l.classList.toggle('hidden');
+  this.textContent=l.classList.contains('hidden')?'展開':'收合';
+});
+$('btnAddAll').addEventListener('click',async function(){
+  var todo=view.list.slice(0,shown).filter(function(r){return !sel.has(r.RouteUID)});
+  if(!todo.length){setStatus('顯示中的路線都已加入');return}
+  if(todo.length>60)todo=todo.slice(0,60);
+  setStatus('加入 '+todo.length+' 條路線中…');
+  var layers=[],i=0;
+  async function worker(){while(i<todo.length){var r=todo[i++];var g=await addRoute(r,true);if(g)layers.push(g)}}
+  await Promise.all([worker(),worker(),worker(),worker()]);
+  if(layers.length)map.fitBounds(L.featureGroup(layers).getBounds(),{padding:[50,50]});
+  setStatus('已加入 '+layers.length+' 條路線');
+});
+function setCollapsed(c){
+  $('app').classList.toggle('collapsed',c);
+  setTimeout(function(){map.invalidateSize()},260);
+}
+$('btnCollapse').addEventListener('click',function(){setCollapsed(true)});
+$('reopen').addEventListener('click',function(){setCollapsed(false)});
+
+SCOPES.forEach(function(s){var o=document.createElement('option');o.value=s[0];o.textContent=s[1];$('scope').appendChild(o)});
+$('scope').addEventListener('change',async function(){
+  scope=this.value;chipSel=null;shown=PAGE;
+  try{await loadRoutes(scope)}catch(e){setStatus(e.message,true)}
+  renderResults();
+});
+
+/* 金鑰設定 */
+function openSettings(){
+  var c=creds();$('cid').value=c.id;$('csec').value=c.sec;
+  if(!$('dlg').open)$('dlg').showModal();
+}
+$('btnSettings').addEventListener('click',openSettings);
+$('dlgForm').addEventListener('submit',function(e){
+  var v=e.submitter&&e.submitter.value;
+  if(v==='save'){
+    try{localStorage.setItem('tdx_id',$('cid').value.trim());localStorage.setItem('tdx_sec',$('csec').value.trim())}catch(err){}
+    token=null;init();
+  }
+});
+
+async function init(){
+  renderSelected();renderResults();
+  if(!creds().id){setStatus('請先點右上「金鑰」輸入 TDX 的 Client ID / Secret',true);openSettings();return}
+  try{await loadRoutes(scope);renderResults()}catch(e){setStatus(e.message,true)}
+}
+init();
+})();
+</script>
+</body>
+</html>
